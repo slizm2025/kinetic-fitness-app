@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>KINETIC · 律动 — 2026 个人健身与节奏记录</title>
+  <meta name="description" content="KINETIC · 律动 — 以节奏代替意志力。温暖克制的 2026 个人健身与训练节奏记录应用，支持力量日志、肌群恢复洞察、温和连胜守护与高清战报卡片。" />
+  <meta name="theme-color" id="theme-color-meta" content="#F5F3EE" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="KINETIC 律动" />
+
+  <link rel="manifest" href="./manifest.json" />
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23151513'/%3E%3Ccircle cx='32' cy='32' r='20' fill='none' stroke='%23FDFCF9' stroke-opacity='0.32' stroke-width='3'/%3E%3Cpath d='M20 39 L30 22 L37 36 L45 25' fill='none' stroke='%23FDFCF9' stroke-width='4.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='45' cy='25' r='3.6' fill='%23D94E2A'/%3E%3C/svg%3E"
+  />
+
+  <!-- Google Fonts with preconnect & graceful system fallback -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+
+  <!-- Early theme hydration before first paint to prevent light/dark flash -->
+  <script>
+    (function () {
+      try {
+        var raw = window.localStorage && window.localStorage.getItem('kinetic_fitness_v1');
+        var theme = 'light';
+        if (raw) {
+          var parsed = JSON.parse(raw);
+          if (parsed && parsed.settings && (parsed.settings.theme === 'dark' || parsed.settings.theme === 'light')) {
+            theme = parsed.settings.theme;
+          }
+        }
+        document.documentElement.setAttribute('data-theme', theme);
+        var meta = document.getElementById('theme-color-meta');
+        if (meta) {
+          meta.setAttribute('content', theme === 'dark' ? '#111110' : '#F5F3EE');
+        }
+      } catch (e) {
+        document.documentElement.setAttribute('data-theme', 'light');
+      }
+    })();
+  </script>
+
+  <!-- 2026 Warm Kinetic Editorial Design System -->
+  <link rel="stylesheet" href="./src/styles/tokens.css" />
+  <link rel="stylesheet" href="./src/styles/base.css" />
+  <link rel="stylesheet" href="./src/styles/views.css" />
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

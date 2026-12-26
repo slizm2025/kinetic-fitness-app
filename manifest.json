@@ -1,0 +1,19 @@
+{
+  "name": "KINETIC · 律动 — 个人健身与节奏记录",
+  "short_name": "KINETIC 律动",
+  "description": "以节奏代替意志力 · 2026 温暖克制的个人健身与训练节奏记录应用",
+  "lang": "zh-CN",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F5F3EE",
+  "theme_color": "#D94E2A",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%23151513'/%3E%3Ccircle cx='256' cy='256' r='164' fill='none' stroke='%23FDFCF9' stroke-opacity='0.28' stroke-width='24'/%3E%3Cpath d='M162 308 L238 176 L292 284 L356 198' fill='none' stroke='%23FDFCF9' stroke-width='32' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='356' cy='198' r='26' fill='%23D94E2A'/%3E%3C/svg%3E",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
