@@ -10,34 +10,15 @@ import {
   MUSCLE_GROUP_MAP,
   createSeedData,
 } from '../data/exercises.js';
+import { parseSnapshot } from './backup.js';
 
 export const STORAGE_KEY = 'kinetic_fitness_v1';
 
-// ── Safe Persistence Layer (localStorage with in-memory fallback) ───────────
+let readBlocked = false;
+let saveError = '';
 
-const memoryStorage = new Map();
-
-function readStorage(key) {
-  try {
-    if (typeof globalThis !== 'undefined' && globalThis.localStorage) {
-      return globalThis.localStorage.getItem(key);
-    }
-  } catch {
-    // Fallback to memory storage when localStorage is blocked or unavailable
-  }
-  return memoryStorage.has(key) ? memoryStorage.get(key) : null;
-}
-
-function writeStorage(key, value) {
-  try {
-    if (typeof globalThis !== 'undefined' && globalThis.localStorage) {
-      globalThis.localStorage.setItem(key, value);
-      return;
-    }
-  } catch {
-    // Fallback to memory storage on quota or security errors
-  }
-  memoryStorage.set(key, value);
+export function getSaveError() {
+  return saveError;
 }
 
 // ── Date Helpers (strictly anchored to user's local timezone) ───────────────
@@ -90,66 +71,29 @@ function generateId(prefix = 'id') {
 
 const listeners = new Set();
 
-function normalizeState(raw) {
-  const fallback = createSeedData();
-  if (!raw || typeof raw !== 'object') return fallback;
-
-  const settings = {
-    weeklyGoal: Math.min(7, Math.max(1, Number(raw.settings?.weeklyGoal) || 4)),
-    theme: raw.settings?.theme === 'dark' ? 'dark' : 'light',
-    userName: typeof raw.settings?.userName === 'string' && raw.settings.userName.trim()
-      ? raw.settings.userName.trim()
-      : fallback.settings.userName,
-    unit: raw.settings?.unit === 'lb' ? 'lb' : 'kg',
-    soundEnabled: typeof raw.settings?.soundEnabled === 'boolean' ? raw.settings.soundEnabled : true,
-  };
-
-  const templates = Array.isArray(raw.templates) && raw.templates.length > 0
-    ? raw.templates
-    : fallback.templates;
-
-  const workouts = Array.isArray(raw.workouts) ? raw.workouts : [];
-  const checkIns = raw.checkIns && typeof raw.checkIns === 'object' ? raw.checkIns : {};
-  const activeWorkout = raw.activeWorkout && typeof raw.activeWorkout === 'object'
-    ? raw.activeWorkout
-    : null;
-  const unlockedAchievements = raw.unlockedAchievements && typeof raw.unlockedAchievements === 'object'
-    ? raw.unlockedAchievements
-    : {};
-
-  return {
-    version: 1,
-    settings,
-    templates,
-    workouts,
-    checkIns,
-    activeWorkout,
-    unlockedAchievements,
-  };
-}
-
+let firstLaunch = false;
 function loadInitialState() {
-  const rawStr = readStorage(STORAGE_KEY);
-  if (rawStr) {
-    try {
-      const parsed = JSON.parse(rawStr);
-      const normalized = normalizeState(parsed);
-      return normalized;
-    } catch {
-      // Corrupted storage falls back cleanly to seed data
-    }
+  try {
+    const raw = globalThis.localStorage.getItem(STORAGE_KEY);
+    if (raw !== null) return parseSnapshot(raw);
+    firstLaunch = true;
+    return createSeedData();
+  } catch {
+    readBlocked = true;
+    saveError = '无法读取原记录，已暂停写入。当前修改仅在内存中，请检查存储或在偏好设置中恢复备份。';
+    return emptyState(createSeedData().settings);
   }
-  const seeded = createSeedData();
-  return seeded;
 }
 
 let state = loadInitialState();
 
 function persist() {
+  if (readBlocked) return;
   try {
-    writeStorage(STORAGE_KEY, JSON.stringify(state));
+    globalThis.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    saveError = '';
   } catch {
-    // Ignore serialization errors
+    saveError = '保存失败，当前修改仅在内存中。请立即导出备份并检查存储空间。';
   }
 }
 
@@ -468,9 +412,10 @@ export function getWeekRhythm() {
 
 export function getPreviousExercisePerformance(exerciseId) {
   for (const w of state.workouts) {
-    const ex = w.exercises?.find((e) => e.exerciseId === exerciseId);
+    const matches = w.exercises.filter(e => e.exerciseId === exerciseId);
+    const ex = matches[0];
     if (!ex) continue;
-    const completedSets = (ex.sets || []).filter((s) => s.completed !== false && (s.reps > 0 || s.weight > 0));
+    const completedSets = matches.flatMap(e => e.sets).filter(isWorkingSet);
     if (completedSets.length === 0) continue;
 
     let bestWeight = 0;
@@ -478,15 +423,15 @@ export function getPreviousExercisePerformance(exerciseId) {
     let bestSet = completedSets[0];
 
     for (const s of completedSets) {
-      const est = calculateEst1RM(s.weight, s.reps);
+      const est = ex.type === 'strength' ? calculateEst1RM(s.weight, s.reps) : 0;
       if (s.weight > bestWeight) bestWeight = s.weight;
-      if (est > bestEst1RM) {
+      if (est > bestEst1RM || (!est && !bestEst1RM && s.reps > bestSet.reps)) {
         bestEst1RM = est;
         bestSet = s;
       }
     }
 
-    const summaryText = bestSet.weight > 0
+    const summaryText = ex.type === 'strength' && bestSet.weight > 0
       ? `${bestSet.weight}kg × ${bestSet.reps}`
       : `${bestSet.reps}${ex.type === 'timed' ? '秒' : ex.type === 'cardio' ? '分' : '次'}`;
 
@@ -502,22 +447,57 @@ export function getPreviousExercisePerformance(exerciseId) {
   return null;
 }
 
-function getHistoricalBest1RM(exerciseId) {
-  let best = 0;
-  let maxWeight = 0;
-  for (const w of state.workouts) {
-    const ex = w.exercises?.find((e) => e.exerciseId === exerciseId);
-    if (!ex) continue;
-    for (const s of ex.sets || []) {
-      if (s.completed === false) continue;
-      const weight = Number(s.weight) || 0;
-      const reps = Number(s.reps) || 0;
-      if (weight > maxWeight) maxWeight = weight;
-      const est = calculateEst1RM(weight, reps);
-      if (est > best) best = est;
+function isWorkingSet(set) {
+  return set.completed && set.reps > 0 && set.setType !== 'warmup';
+}
+
+const metrics = ['maxWeight', 'est1RM', 'maxVolume'];
+
+// One winner per movement, even if the user added it to the session more than once.
+function scoreSession(session, history) {
+  const peaks = new Map();
+  for (const ex of session.exercises) {
+    for (const set of ex.sets) {
+      set.isPR = false;
+      set.est1RM = 0;
+      if (ex.type !== 'strength' || !isWorkingSet(set) || !set.weight) continue;
+      set.est1RM = calculateEst1RM(set.weight, set.reps);
+      const scores = { maxWeight: set.weight, est1RM: set.est1RM, maxVolume: set.weight * set.reps };
+      const best = peaks.get(ex.exerciseId) || { name: ex.name };
+      for (const key of metrics) {
+        if (!best[key] || scores[key] > best[key].value) best[key] = { value: scores[key], set };
+      }
+      peaks.set(ex.exerciseId, best);
     }
   }
-  return { best1RM: best, maxWeight };
+  const prs = [];
+  for (const [exerciseId, best] of peaks) {
+    const prior = history.get(exerciseId);
+    const kind = prior && metrics.find(key => best[key].value > prior[key]);
+    if (kind) {
+      const { set } = best[kind];
+      set.isPR = true;
+      prs.push({ exerciseId, exerciseName: best.name, kind, weight: set.weight, reps: set.reps,
+        est1RM: set.est1RM, prevBest1RM: prior.est1RM });
+    }
+    const next = {};
+    for (const key of metrics) next[key] = Math.max(prior?.[key] || 0, best[key].value);
+    history.set(exerciseId, next);
+  }
+  return prs;
+}
+
+function rebuildPeaks(workouts) {
+  const history = new Map();
+  for (let i = workouts.length - 1; i >= 0; i--) {
+    workouts[i].prs = scoreSession(workouts[i], history);
+  }
+  return history;
+}
+
+// Live edits must not advance the baseline until the session is finished.
+function scoreActive() {
+  return scoreSession(state.activeWorkout, new Map(historicalPeaks));
 }
 
 // ── Active Workout Session Engine ───────────────────────────────────────────
@@ -566,7 +546,8 @@ function createActiveExerciseEntry(exerciseId, overrides = {}) {
   };
 }
 
-export function startWorkout(templateIdOrCustom) {
+export function startWorkout(templateIdOrCustom, { replace = false } = {}) {
+  if (state.activeWorkout && !replace) return state.activeWorkout;
   let template = null;
 
   if (typeof templateIdOrCustom === 'string') {
@@ -617,9 +598,7 @@ export function updateSet(exerciseIdx, setIdx, patch = {}) {
     const r = Number(patch.reps);
     set.reps = Number.isFinite(r) && r >= 0 ? Math.round(r) : 0;
   }
-  if (set.completed && ex.type === 'strength') {
-    set.est1RM = calculateEst1RM(set.weight, set.reps);
-  }
+  if (set.completed && ex.type === 'strength') scoreActive();
 
   commit();
   return set;
@@ -634,46 +613,14 @@ export function toggleSetComplete(exerciseIdx, setIdx) {
   }
 
   set.completed = !set.completed;
-
-  if (!set.completed) {
-    set.isPR = false;
-    set.est1RM = 0;
-    set.completedAt = null;
-    commit();
-    return { completed: false, isPR: false, est1RM: 0, restSec: 0 };
-  }
-
-  let isPR = false;
-  let est1RM = 0;
-
-  if (ex.type === 'strength' && set.weight > 0 && set.reps > 0) {
-    est1RM = calculateEst1RM(set.weight, set.reps);
-    const { best1RM: historicalBest } = getHistoricalBest1RM(ex.exerciseId);
-
-    // Also check other completed sets in this active session so PR triggers on new peak
-    let sessionPrevBest = 0;
-    ex.sets.forEach((other, idx) => {
-      if (idx !== setIdx && other.completed && other.est1RM > sessionPrevBest) {
-        sessionPrevBest = other.est1RM;
-      }
-    });
-
-    const benchmark = Math.max(historicalBest, sessionPrevBest);
-    if (historicalBest > 0 && est1RM > benchmark) {
-      isPR = true;
-    }
-  }
-
-  set.est1RM = est1RM;
-  set.isPR = isPR;
-  set.completedAt = new Date().toISOString();
-
+  set.completedAt = set.completed ? new Date().toISOString() : null;
+  scoreActive();
   commit();
   return {
-    completed: true,
-    isPR,
-    est1RM,
-    restSec: ex.restSec || 90,
+    completed: set.completed,
+    isPR: set.isPR,
+    est1RM: set.est1RM,
+    restSec: set.completed ? ex.restSec ?? 90 : 0,
   };
 }
 
@@ -704,6 +651,7 @@ export function removeSet(exerciseIdx, setIdx) {
   if (!ex || setIdx < 0 || setIdx >= ex.sets.length) return null;
 
   ex.sets.splice(setIdx, 1);
+  scoreActive();
   commit();
   return ex.sets;
 }
@@ -725,6 +673,7 @@ export function removeExerciseFromActive(exerciseIdx) {
   if (!active || exerciseIdx < 0 || exerciseIdx >= active.exercises.length) return null;
 
   active.exercises.splice(exerciseIdx, 1);
+  scoreActive();
   commit();
   return active.exercises;
 }
@@ -749,7 +698,7 @@ export function finishActiveWorkout({
   let totalSets = 0;
   let totalReps = 0;
   const musclesSet = new Set();
-  const prs = [];
+  const prs = scoreSession(active, historicalPeaks);
 
   const finalizedExercises = [];
 
@@ -759,20 +708,10 @@ export function finishActiveWorkout({
 
     musclesSet.add(ex.muscle);
 
-    const { best1RM: prevBest1RM } = getHistoricalBest1RM(ex.exerciseId);
-    let sessionBestSet = null;
-
     const cleanSets = completedSets.map((s) => {
       const weight = Number(s.weight) || 0;
       const reps = Number(s.reps) || 0;
-      const est1RM = ex.type === 'strength' ? calculateEst1RM(weight, reps) : 0;
-
-      if (ex.type === 'strength' && weight > 0 && reps > 0) {
-        totalVolumeKg += weight * reps;
-        if (!sessionBestSet || est1RM > sessionBestSet.est1RM) {
-          sessionBestSet = { weight, reps, est1RM };
-        }
-      }
+      if (ex.type === 'strength' && isWorkingSet(s)) totalVolumeKg += weight * reps;
       totalSets += 1;
       totalReps += reps;
 
@@ -782,21 +721,11 @@ export function finishActiveWorkout({
         reps,
         completed: true,
         isPR: Boolean(s.isPR),
-        est1RM,
+        est1RM: s.est1RM,
+        ...(s.setType ? { setType: s.setType } : {}),
         completedAt: s.completedAt || finishedAt,
       };
     });
-
-    if (ex.type === 'strength' && sessionBestSet && prevBest1RM > 0 && sessionBestSet.est1RM > prevBest1RM) {
-      prs.push({
-        exerciseId: ex.exerciseId,
-        exerciseName: ex.name,
-        weight: sessionBestSet.weight,
-        reps: sessionBestSet.reps,
-        est1RM: sessionBestSet.est1RM,
-        prevBest1RM,
-      });
-    }
 
     finalizedExercises.push({
       exerciseId: ex.exerciseId,
@@ -873,7 +802,7 @@ export function getPersonalRecords() {
     for (const ex of w.exercises || []) {
       if (ex.type !== 'strength') continue;
       for (const s of ex.sets || []) {
-        if (s.completed === false) continue;
+        if (!isWorkingSet(s)) continue;
         const weight = Number(s.weight) || 0;
         const reps = Number(s.reps) || 0;
         if (weight <= 0 || reps <= 0) continue;
@@ -936,7 +865,7 @@ export function getMuscleRecoveryMap() {
     if (hoursAgo < -1) continue;
 
     for (const ex of w.exercises || []) {
-      const completedCount = (ex.sets || []).filter((s) => s.completed !== false).length;
+      const completedCount = ex.sets.filter(isWorkingSet).length;
       if (completedCount === 0) continue;
 
       const primary = stats[ex.muscle];
@@ -1245,7 +1174,7 @@ export function saveCustomTemplate(template) {
       if (!meta) return null;
       return {
         exerciseId: meta.id,
-        targetSets: Math.max(1, Number(item.targetSets) || meta.defaultSets || 3),
+        targetSets: Math.min(100, Math.max(1, Math.round(Number(item.targetSets) || meta.defaultSets || 3))),
         targetReps: Math.max(1, Number(item.targetReps) || meta.defaultReps || 10),
         targetWeight: Math.max(0, Number(item.targetWeight ?? meta.defaultWeight) || 0),
         restSec: Math.max(0, Number(item.restSec ?? 90) || 0),
@@ -1289,6 +1218,8 @@ export function deleteWorkoutLog(logId) {
   if (!target) return false;
 
   state.workouts = state.workouts.filter((w) => w.id !== logId);
+  historicalPeaks = rebuildPeaks(state.workouts);
+  if (state.activeWorkout) scoreActive();
 
   const ci = state.checkIns[target.date];
   if (ci && ci.workoutId === logId) {
@@ -1337,40 +1268,52 @@ export function exportDataJSON() {
   return JSON.stringify(payload, null, 2);
 }
 
-export function importDataJSON(jsonStr) {
+// Achievement calculation reads the current state. Keep changes private until storage succeeds.
+function replaceState(next) {
+  const previous = state;
   try {
-    const parsed = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
-    const rawData = parsed?.data && typeof parsed.data === 'object' ? parsed.data : parsed;
-    if (!rawData || typeof rawData !== 'object' || (!Array.isArray(rawData.workouts) && !rawData.settings)) {
-      return { ok: false, error: '无效的 KINETIC 备份文件格式' };
-    }
-    state = normalizeState(rawData);
+    const peaks = rebuildPeaks(next.workouts);
+    if (next.activeWorkout) scoreSession(next.activeWorkout, new Map(peaks));
+    state = next;
     syncAchievements();
-    commit();
-    return {
-      ok: true,
-      workoutsCount: state.workouts.length,
-      templatesCount: state.templates.length,
-    };
-  } catch (err) {
-    return { ok: false, error: `JSON 解析失败：${err.message}` };
+    globalThis.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    historicalPeaks = peaks;
+  } catch {
+    state = previous;
+    return null;
   }
+  readBlocked = false;
+  saveError = '';
+  notify();
+  return next;
+}
+
+export function importDataJSON(jsonStr) {
+  let next;
+  try {
+    next = parseSnapshot(jsonStr);
+  } catch {
+    return { ok: false, error: '备份不完整或版本不兼容，未修改记录' };
+  }
+  if (!replaceState(next)) return { ok: false, error: '写入失败，已保留原记录，请检查存储空间' };
+  return { ok: true, workoutsCount: next.workouts.length, templatesCount: next.templates.length };
 }
 
 export function resetDemoData() {
   const prevTheme = state.settings?.theme || 'light';
-  state = createSeedData();
-  state.settings.theme = prevTheme;
-  syncAchievements();
-  commit();
-  return state;
+  const demo = createSeedData();
+  demo.settings.theme = prevTheme;
+  return replaceState(demo);
 }
 
 export function clearAllData() {
-  const prevSettings = { ...state.settings };
-  state = {
+  return replaceState(emptyState(state.settings));
+}
+
+function emptyState(settings) {
+  return {
     version: 1,
-    settings: prevSettings,
+    settings: { ...settings },
     templates: DEFAULT_TEMPLATES.map((t) => ({
       ...t,
       exercises: t.exercises.map((e) => ({ ...e })),
@@ -1380,10 +1323,9 @@ export function clearAllData() {
     activeWorkout: null,
     unlockedAchievements: {},
   };
-  commit();
-  return state;
 }
 
-// Initialize achievements on initial load and ensure initial seed is persisted
+let historicalPeaks = rebuildPeaks(state.workouts);
+if (state.activeWorkout) scoreActive();
 syncAchievements();
-persist();
+if (firstLaunch) persist();

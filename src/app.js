@@ -179,7 +179,6 @@ function showToast(msg, variant = 'default') {
     }, 190);
   };
 
-  toastEl.addEventListener('click', dismiss);
   const duration = variant === 'pr' ? 4200 : 3000;
   window.setTimeout(dismiss, duration);
 }
@@ -223,6 +222,7 @@ function openModal({
   if (!modalRoot) return;
 
   // Preserve original trigger focus if replacing an already-open modal
+  toastRoot.replaceChildren();
   if (!isModalOpen) {
     previousFocusEl = document.activeElement;
   }
@@ -526,6 +526,7 @@ function openWorkoutOverlay() {
   if (!active) return false;
 
   isWorkoutOpen = true;
+  toastRoot.replaceChildren();
   stopResumeBarTimer();
   if (resumeBarRoot) resumeBarRoot.innerHTML = '';
 
@@ -578,9 +579,30 @@ function closeWorkoutOverlay({ silent = false } = {}) {
 }
 
 function startWorkout(templateIdOrCustom) {
-  const active = store.startWorkout(templateIdOrCustom);
-  openWorkoutOverlay();
-  return active;
+  const current = store.getActiveWorkout();
+  if (!current) {
+    const active = store.startWorkout(templateIdOrCustom);
+    openWorkoutOverlay();
+    return active;
+  }
+  openModal({
+    title: '已有进行中的训练',
+    subtitle: current.name,
+    bodyHTML: '<p>开始新训练将丢弃当前未保存的组次。</p>',
+    footerHTML: '<button class="btn btn--ghost" data-resume-current>继续原训练</button><button class="btn btn--danger" data-replace-current>放弃并新建</button>',
+    onBind(sheet, { close }) {
+      sheet.querySelector('[data-resume-current]').onclick = () => {
+        close();
+        openWorkoutOverlay();
+      };
+      sheet.querySelector('[data-replace-current]').onclick = () => {
+        close();
+        store.startWorkout(templateIdOrCustom, { replace: true });
+        openWorkoutOverlay();
+      };
+    },
+  });
+  return current;
 }
 
 function openShareCard(record) {
@@ -666,7 +688,15 @@ const ctx = {
   refresh,
 };
 
+function renderStorageStatus() {
+  const status = rootEl.querySelector('#storage-status');
+  const message = store.getSaveError();
+  if (status.textContent !== message) status.textContent = message;
+  status.hidden = !message;
+}
+
 function handleStoreChange(nextState) {
+  renderStorageStatus();
   // Always keep theme and chrome synced
   const currentDomTheme = document.documentElement.getAttribute('data-theme');
   if (nextState?.settings?.theme && nextState.settings.theme !== currentDomTheme) {
@@ -753,6 +783,7 @@ function buildShellDOM(mountEl) {
       </aside>
 
       <main class="main-canvas" id="main-canvas">
+        <div id="storage-status" role="alert" hidden></div>
         <div id="resume-bar-root"></div>
         <div id="view-root" class="view-root"></div>
       </main>
@@ -809,6 +840,7 @@ export function initApp() {
   applyTheme(initialState.settings.theme);
 
   buildShellDOM(rootEl);
+  renderStorageStatus();
 
   currentTab = readInitialTabFromHash();
   syncNavActiveState();

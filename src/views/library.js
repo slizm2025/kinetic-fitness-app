@@ -24,6 +24,7 @@ import {
   EXERCISE_MAP,
 } from '../data/exercises.js';
 import { icon } from '../assets/icons.js';
+import { parseSnapshot } from '../core/backup.js';
 
 // ── Module-scoped UI state ──────────────────────────────────────────────────
 
@@ -172,7 +173,7 @@ function openRoutineBuilderModal(ctx, editingTemplate = null) {
               class="input input--num" style="height:34px;padding:0 4px;font-size:var(--text-xs)" aria-label="目标组数" />
             <input type="number" min="1" max="600" step="1" value="${item.targetReps}" data-field="targetReps" data-idx="${idx}"
               class="input input--num" style="height:34px;padding:0 4px;font-size:var(--text-xs)" title="单位：${unit}" aria-label="目标${unit}" />
-            <input type="number" min="0" max="500" step="2.5" value="${item.targetWeight}" data-field="targetWeight" data-idx="${idx}"
+            <input type="number" min="0" max="500" step="0.01" value="${item.targetWeight}" data-field="targetWeight" data-idx="${idx}"
               class="input input--num hide-xs" style="height:34px;padding:0 4px;font-size:var(--text-xs)" aria-label="目标负重公斤" />
             <button type="button" class="btn btn--ghost btn--icon btn--sm" data-remove-idx="${idx}" aria-label="移除动作" title="移除">
               ${icon('x', 15)}
@@ -334,10 +335,14 @@ function openRoutineBuilderModal(ctx, editingTemplate = null) {
             return;
           }
 
+          for (const input of listEl.querySelectorAll('input[data-field]')) {
+            input.required = true;
+            if (!input.reportValidity()) return;
+          }
           const estimatedMin = Math.max(
             10,
             Math.round(
-              draft.exercises.reduce((acc, item) => acc + item.targetSets * (1.2 + (item.restSec || 60) / 60), 4)
+              draft.exercises.reduce((acc, item) => acc + item.targetSets * (1.2 + (item.restSec ?? 60) / 60), 4)
             )
           );
 
@@ -691,7 +696,7 @@ function buildSettingsTabHTML(state, streak) {
           <div class="settings-row">
             <div>
               <div class="settings-row-title">导入 JSON 备份</div>
-              <div class="settings-row-desc">从已导出的 KINETIC 备份文件无损还原历史记录与设置</div>
+              <div class="settings-row-desc">确认恢复后，备份将替换本机记录、计划和设置</div>
             </div>
             <div>
               <input type="file" accept=".json,application/json" data-import-file class="sr-only" />
@@ -857,27 +862,25 @@ export function renderLibraryView(container, ctx, options = {}) {
       if (!file) return;
       try {
         const text = await file.text();
-        const res = importDataJSON(text);
-        if (res.ok) {
-          const importedTheme = getState().settings?.theme || 'light';
-          if (typeof ctx.applyTheme === 'function') {
-            ctx.applyTheme(importedTheme);
-          }
-          if (typeof ctx.showToast === 'function') {
-            ctx.showToast(`已成功恢复 ${res.workoutsCount} 次训练与 ${res.templatesCount} 套计划`, 'success');
-          }
-          if (typeof ctx.refresh === 'function') {
-            ctx.refresh();
-          } else {
-            renderLibraryView(container, ctx);
-          }
-        } else if (typeof ctx.showToast === 'function') {
-          ctx.showToast(res.error || '备份文件格式无效', 'ochre');
-        }
-      } catch (err) {
-        if (typeof ctx.showToast === 'function') {
-          ctx.showToast(`读取备份文件失败：${err.message}`, 'ochre');
-        }
+        const preview = parseSnapshot(text);
+        if (!rootEl.isConnected) return;
+        ctx.openModal({
+          title: '恢复训练备份？',
+          subtitle: `备份包含 ${preview.workouts.length} 次训练和 ${preview.templates.length} 套计划`,
+          bodyHTML: '<p>将替换本机的训练历史、进行中的训练、计划、签到和设置。此操作不可撤销。</p>',
+          footerHTML: '<button class="btn btn--ghost" data-confirm-cancel>取消</button><button class="btn btn--primary" data-confirm-ok>确认恢复</button>',
+          onBind(sheet, { close }) {
+            sheet.querySelector('[data-confirm-cancel]').onclick = close;
+            sheet.querySelector('[data-confirm-ok]').onclick = () => {
+              const res = importDataJSON(text);
+              if (!res.ok) return ctx.showToast(res.error, 'error');
+              close();
+              ctx.showToast(`已恢复 ${res.workoutsCount} 次训练与 ${res.templatesCount} 套计划`, 'success');
+            };
+          },
+        });
+      } catch {
+        ctx.showToast('无法读取备份，请检查文件及版本。原记录未修改。', 'error');
       }
     });
   }
@@ -1094,7 +1097,7 @@ export function renderLibraryView(container, ctx, options = {}) {
             if (ev.target.closest('[data-confirm-cancel]')) {
               ctx.closeModal();
             } else if (ev.target.closest('[data-confirm-ok]')) {
-              resetDemoData();
+              if (!resetDemoData()) return ctx.showToast('恢复失败，已保留原记录', 'error');
               ctx.closeModal();
               ctx.showToast?.('已恢复 12 周完整示例数据', 'success');
               ctx.refresh?.();
@@ -1129,7 +1132,7 @@ export function renderLibraryView(container, ctx, options = {}) {
             if (ev.target.closest('[data-confirm-cancel]')) {
               ctx.closeModal();
             } else if (ev.target.closest('[data-confirm-ok]')) {
-              clearAllData();
+              if (!clearAllData()) return ctx.showToast('清空失败，已保留原记录', 'error');
               ctx.closeModal();
               ctx.showToast?.('已清空全部训练记录，随时重新启程', 'default');
               ctx.refresh?.();

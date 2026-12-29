@@ -163,6 +163,17 @@ svg {
   min-width: 0;
 }
 
+#storage-status {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  padding: var(--space-3);
+  margin-bottom: var(--space-3);
+  border-left: 3px solid var(--accent);
+  background: var(--bg-surface);
+  font-size: var(--text-sm);
+}
+
 /* Floating Frosted-Glass Bottom Navigation Dock (Mobile < 900px) */
 .mobile-dock,
 .nav-dock {
@@ -935,12 +946,16 @@ svg {
   pointer-events: none;
 }
 
+#workout-overlay-root:not([hidden]) ~ .toast-container {
+  top: 80px;
+}
+
 .toast {
-  pointer-events: auto;
   display: flex;
   align-items: center;
   gap: var(--space-3);
   padding: 11px 16px;
+  overflow-wrap: anywhere;
   border-radius: var(--radius-full);
   background: var(--ink-primary);
   color: var(--ink-inverse);

@@ -18,12 +18,6 @@
   />
 
   <!-- Google Fonts with preconnect & graceful system fallback -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
-    rel="stylesheet"
-  />
 
   <!-- Early theme hydration before first paint to prevent light/dark flash -->
   <script>
@@ -444,6 +438,17 @@ svg {
   margin: 0 auto;
   padding: var(--space-5) var(--space-4) calc(var(--dock-h) + 36px + var(--safe-bottom));
   min-width: 0;
+}
+
+#storage-status {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  padding: var(--space-3);
+  margin-bottom: var(--space-3);
+  border-left: 3px solid var(--accent);
+  background: var(--bg-surface);
+  font-size: var(--text-sm);
 }
 
 /* Floating Frosted-Glass Bottom Navigation Dock (Mobile < 900px) */
@@ -1218,12 +1223,16 @@ svg {
   pointer-events: none;
 }
 
+#workout-overlay-root:not([hidden]) ~ .toast-container {
+  top: 80px;
+}
+
 .toast {
-  pointer-events: auto;
   display: flex;
   align-items: center;
   gap: var(--space-3);
   padding: 11px 16px;
+  overflow-wrap: anywhere;
   border-radius: var(--radius-full);
   background: var(--ink-primary);
   color: var(--ink-inverse);
@@ -1591,8 +1600,13 @@ svg {
 /* Weekly Rhythm Strip */
 .week-strip {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 6px;
+}
+
+@media (max-width: 375px) {
+  .week-strip { gap: 2px; }
+  .week-strip .week-day { padding-inline: 0; min-width: 0; }
 }
 
 .week-day {
@@ -1902,9 +1916,7 @@ svg {
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
-  background: var(--bg-glass);
-  backdrop-filter: blur(18px) saturate(150%);
-  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  background: var(--bg-surface);
   border-bottom: 1px solid var(--border-hairline);
 }
 
@@ -2021,17 +2033,20 @@ svg {
 .sets-head,
 .set-row {
   display: grid;
-  grid-template-columns: 34px 1fr 78px 72px 42px;
+  grid-template-columns: 34px minmax(0, 1fr) 78px 72px 44px;
   align-items: center;
   gap: 8px;
 }
 
 @media (max-width: 480px) {
+  .workout-body { padding-inline: 8px; }
+  .exercise-block { padding: 12px 8px; }
   .sets-head,
   .set-row {
-    grid-template-columns: 28px 1fr 68px 62px 38px;
-    gap: 6px;
+    grid-template-columns: 26px minmax(0, 1fr) 60px 48px 44px;
+    gap: 4px;
   }
+  .set-row .set-input { padding: 0 2px; min-width: 0; }
 }
 
 .sets-head {
@@ -2061,6 +2076,7 @@ svg {
 }
 
 .set-index {
+  position: relative;
   width: 26px;
   height: 26px;
   margin: 0 auto;
@@ -2072,6 +2088,14 @@ svg {
   font-weight: 600;
   color: var(--ink-secondary);
   background: var(--bg-subtle);
+}
+
+.set-record {
+  position: absolute;
+  top: 100%;
+  font-size: 10px;
+  line-height: 12px;
+  color: var(--ochre);
 }
 
 .set-row--done .set-index {
@@ -2091,7 +2115,7 @@ svg {
 
 .set-input {
   width: 100%;
-  height: 36px;
+  height: 44px;
   padding: 0 6px;
   border-radius: var(--radius-sm);
   background: var(--bg-elevated);
@@ -2118,8 +2142,8 @@ svg {
 }
 
 .set-check-btn {
-  width: 38px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   margin: 0 auto;
   border-radius: var(--radius-sm);
   display: grid;
@@ -2147,6 +2171,8 @@ svg {
 }
 
 /* PR Badge (Refined Editorial, Zero Neon) */
+.pr-badge[hidden] { display: none; }
+
 .pr-badge {
   display: inline-flex;
   align-items: center;
@@ -4253,42 +4279,89 @@ function createSeedData() {
 
   });
 
+  // ── Module: src/core/backup.js ─────────────────────────────────────────────────────
+  __define("src/core/backup.js", function (__require, __exports, __export) {
+__export(__exports, { "parseSnapshot": () => parseSnapshot });
+const { EXERCISE_MAP, MUSCLE_GROUP_MAP } = __require("src/data/exercises.js");
+
+const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const text = value => typeof value === 'string';
+const amount = value => Number.isFinite(value) && value >= 0;
+const timestamp = value => text(value) && Number.isFinite(Date.parse(value));
+const day = value => timestamp(value) && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+  new Date(value).toISOString().startsWith(value);
+const known = (map, id) => text(id) && Object.prototype.hasOwnProperty.call(map, id);
+const movement = item => object(item) && known(EXERCISE_MAP, item.exerciseId);
+const load = set => object(set) && amount(set.weight) && amount(set.reps);
+const identified = item => object(item) && text(item.id) && item.id.length > 0 && text(item.name);
+
+function validExercise(ex, active) {
+  if (!movement(ex) || !text(ex.name) || !amount(ex.restSec)) return false;
+  const meta = EXERCISE_MAP[ex.exerciseId];
+  return ex.type === meta.type && ex.muscle === meta.muscle &&
+    Array.isArray(ex.secondaryMuscles) && ex.secondaryMuscles.every(id => known(MUSCLE_GROUP_MAP, id)) &&
+    Array.isArray(ex.sets) && ex.sets.every(set => load(set) && text(set.id) &&
+      typeof set.completed === 'boolean' && (set.completedAt == null || timestamp(set.completedAt))) &&
+    (!active || (Array.isArray(ex.prevSets) && ex.prevSets.every(load)));
+}
+
+function validSession(log, active) {
+  if (!identified(log) || !timestamp(log.startedAt) || !Array.isArray(log.exercises) ||
+      !log.exercises.every(ex => validExercise(ex, active))) return false;
+  return active || (day(log.date) && timestamp(log.finishedAt) && amount(log.durationMin) &&
+    amount(log.totalSets) && amount(log.totalVolumeKg) && text(log.note) &&
+    Array.isArray(log.prs) && log.prs.every(pr => movement(pr) && load(pr) && amount(pr.est1RM)) &&
+    Array.isArray(log.musclesWorked) && log.musclesWorked.every(id => known(MUSCLE_GROUP_MAP, id)));
+}
+
+function validPlan(plan) {
+  return identified(plan) && amount(plan.estimatedMin) && Array.isArray(plan.exercises) && plan.exercises.every(item =>
+    movement(item) && Number.isInteger(item.targetSets) && item.targetSets > 0 && item.targetSets <= 100 &&
+    amount(item.targetReps) && amount(item.targetWeight) && amount(item.restSec));
+}
+
+// A restore replaces the whole database. Never fill gaps in a partial file with sample data.
+function parseSnapshot(input) {
+  const parsed = JSON.parse(typeof input === 'string' ? input : JSON.stringify(input));
+  if (!object(parsed) || parsed.version !== 1) throw new Error('Invalid backup version');
+  const data = 'data' in parsed ? parsed.data : parsed;
+  if (!object(data) || data.version !== 1) throw new Error('Invalid snapshot version');
+  const { settings, templates, workouts, activeWorkout, checkIns, unlockedAchievements } = data;
+  if (!object(settings) || !text(settings.userName) || !amount(settings.weeklyGoal) ||
+      settings.weeklyGoal < 1 || settings.weeklyGoal > 7 ||
+      !['dark', 'light', 'system'].includes(settings.theme) || typeof settings.soundEnabled !== 'boolean' ||
+      !Array.isArray(templates) || !templates.every(validPlan) ||
+      !Array.isArray(workouts) || !workouts.every(log => validSession(log, false)) ||
+      new Set(workouts.map(log => log.id)).size !== workouts.length ||
+      new Set(templates.map(plan => plan.id)).size !== templates.length ||
+      (activeWorkout !== null && (!validSession(activeWorkout, true) || workouts.some(w => w.id === activeWorkout.id))) ||
+      !object(checkIns) || !Object.entries(checkIns).every(([key, ci]) => day(key) && object(ci) &&
+        ci.date === key && ['workout', 'quick', 'rest'].includes(ci.type)) ||
+      !object(unlockedAchievements) || !Object.values(unlockedAchievements).every(timestamp)) {
+    throw new Error('Incomplete or invalid snapshot');
+  }
+  return data;
+}
+
+  });
+
   // ── Module: src/core/store.js ─────────────────────────────────────────────────────
   __define("src/core/store.js", function (__require, __exports, __export) {
-__export(__exports, { "STORAGE_KEY": () => STORAGE_KEY, "getTodayDateKey": () => getTodayDateKey, "calculateEst1RM": () => calculateEst1RM, "subscribe": () => subscribe, "getState": () => getState, "getTodayCheckIn": () => getTodayCheckIn, "checkInToday": () => checkInToday, "getStreakStats": () => getStreakStats, "getWeekRhythm": () => getWeekRhythm, "getPreviousExercisePerformance": () => getPreviousExercisePerformance, "startWorkout": () => startWorkout, "getActiveWorkout": () => getActiveWorkout, "updateSet": () => updateSet, "toggleSetComplete": () => toggleSetComplete, "addSet": () => addSet, "removeSet": () => removeSet, "addExerciseToActive": () => addExerciseToActive, "removeExerciseFromActive": () => removeExerciseFromActive, "finishActiveWorkout": () => finishActiveWorkout, "cancelActiveWorkout": () => cancelActiveWorkout, "getPersonalRecords": () => getPersonalRecords, "getMuscleRecoveryMap": () => getMuscleRecoveryMap, "getRecommendedTemplate": () => getRecommendedTemplate, "getHeatmapData": () => getHeatmapData, "getWeeklyTrends": () => getWeeklyTrends, "getUnlockedAchievements": () => getUnlockedAchievements, "saveCustomTemplate": () => saveCustomTemplate, "deleteTemplate": () => deleteTemplate, "deleteWorkoutLog": () => deleteWorkoutLog, "updateSettings": () => updateSettings, "exportDataJSON": () => exportDataJSON, "importDataJSON": () => importDataJSON, "resetDemoData": () => resetDemoData, "clearAllData": () => clearAllData });
+__export(__exports, { "STORAGE_KEY": () => STORAGE_KEY, "getSaveError": () => getSaveError, "getTodayDateKey": () => getTodayDateKey, "calculateEst1RM": () => calculateEst1RM, "subscribe": () => subscribe, "getState": () => getState, "getTodayCheckIn": () => getTodayCheckIn, "checkInToday": () => checkInToday, "getStreakStats": () => getStreakStats, "getWeekRhythm": () => getWeekRhythm, "getPreviousExercisePerformance": () => getPreviousExercisePerformance, "startWorkout": () => startWorkout, "getActiveWorkout": () => getActiveWorkout, "updateSet": () => updateSet, "toggleSetComplete": () => toggleSetComplete, "addSet": () => addSet, "removeSet": () => removeSet, "addExerciseToActive": () => addExerciseToActive, "removeExerciseFromActive": () => removeExerciseFromActive, "finishActiveWorkout": () => finishActiveWorkout, "cancelActiveWorkout": () => cancelActiveWorkout, "getPersonalRecords": () => getPersonalRecords, "getMuscleRecoveryMap": () => getMuscleRecoveryMap, "getRecommendedTemplate": () => getRecommendedTemplate, "getHeatmapData": () => getHeatmapData, "getWeeklyTrends": () => getWeeklyTrends, "getUnlockedAchievements": () => getUnlockedAchievements, "saveCustomTemplate": () => saveCustomTemplate, "deleteTemplate": () => deleteTemplate, "deleteWorkoutLog": () => deleteWorkoutLog, "updateSettings": () => updateSettings, "exportDataJSON": () => exportDataJSON, "importDataJSON": () => importDataJSON, "resetDemoData": () => resetDemoData, "clearAllData": () => clearAllData });
 /**
  * KINETIC · 律动 — State Store, Compassionate Streak Engine, Active Workout & Analytics
  */
 
 const { ACHIEVEMENTS, DEFAULT_TEMPLATES, EXERCISE_MAP, MUSCLE_GROUPS, MUSCLE_GROUP_MAP, createSeedData } = __require("src/data/exercises.js");
+const { parseSnapshot } = __require("src/core/backup.js");
 
 const STORAGE_KEY = 'kinetic_fitness_v1';
 
-// ── Safe Persistence Layer (localStorage with in-memory fallback) ───────────
+let readBlocked = false;
+let saveError = '';
 
-const memoryStorage = new Map();
-
-function readStorage(key) {
-  try {
-    if (typeof globalThis !== 'undefined' && globalThis.localStorage) {
-      return globalThis.localStorage.getItem(key);
-    }
-  } catch {
-    // Fallback to memory storage when localStorage is blocked or unavailable
-  }
-  return memoryStorage.has(key) ? memoryStorage.get(key) : null;
-}
-
-function writeStorage(key, value) {
-  try {
-    if (typeof globalThis !== 'undefined' && globalThis.localStorage) {
-      globalThis.localStorage.setItem(key, value);
-      return;
-    }
-  } catch {
-    // Fallback to memory storage on quota or security errors
-  }
-  memoryStorage.set(key, value);
+function getSaveError() {
+  return saveError;
 }
 
 // ── Date Helpers (strictly anchored to user's local timezone) ───────────────
@@ -4341,66 +4414,29 @@ function generateId(prefix = 'id') {
 
 const listeners = new Set();
 
-function normalizeState(raw) {
-  const fallback = createSeedData();
-  if (!raw || typeof raw !== 'object') return fallback;
-
-  const settings = {
-    weeklyGoal: Math.min(7, Math.max(1, Number(raw.settings?.weeklyGoal) || 4)),
-    theme: raw.settings?.theme === 'dark' ? 'dark' : 'light',
-    userName: typeof raw.settings?.userName === 'string' && raw.settings.userName.trim()
-      ? raw.settings.userName.trim()
-      : fallback.settings.userName,
-    unit: raw.settings?.unit === 'lb' ? 'lb' : 'kg',
-    soundEnabled: typeof raw.settings?.soundEnabled === 'boolean' ? raw.settings.soundEnabled : true,
-  };
-
-  const templates = Array.isArray(raw.templates) && raw.templates.length > 0
-    ? raw.templates
-    : fallback.templates;
-
-  const workouts = Array.isArray(raw.workouts) ? raw.workouts : [];
-  const checkIns = raw.checkIns && typeof raw.checkIns === 'object' ? raw.checkIns : {};
-  const activeWorkout = raw.activeWorkout && typeof raw.activeWorkout === 'object'
-    ? raw.activeWorkout
-    : null;
-  const unlockedAchievements = raw.unlockedAchievements && typeof raw.unlockedAchievements === 'object'
-    ? raw.unlockedAchievements
-    : {};
-
-  return {
-    version: 1,
-    settings,
-    templates,
-    workouts,
-    checkIns,
-    activeWorkout,
-    unlockedAchievements,
-  };
-}
-
+let firstLaunch = false;
 function loadInitialState() {
-  const rawStr = readStorage(STORAGE_KEY);
-  if (rawStr) {
-    try {
-      const parsed = JSON.parse(rawStr);
-      const normalized = normalizeState(parsed);
-      return normalized;
-    } catch {
-      // Corrupted storage falls back cleanly to seed data
-    }
+  try {
+    const raw = globalThis.localStorage.getItem(STORAGE_KEY);
+    if (raw !== null) return parseSnapshot(raw);
+    firstLaunch = true;
+    return createSeedData();
+  } catch {
+    readBlocked = true;
+    saveError = '无法读取原记录，已暂停写入。当前修改仅在内存中，请检查存储或在偏好设置中恢复备份。';
+    return emptyState(createSeedData().settings);
   }
-  const seeded = createSeedData();
-  return seeded;
 }
 
 let state = loadInitialState();
 
 function persist() {
+  if (readBlocked) return;
   try {
-    writeStorage(STORAGE_KEY, JSON.stringify(state));
+    globalThis.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    saveError = '';
   } catch {
-    // Ignore serialization errors
+    saveError = '保存失败，当前修改仅在内存中。请立即导出备份并检查存储空间。';
   }
 }
 
@@ -4719,9 +4755,10 @@ function getWeekRhythm() {
 
 function getPreviousExercisePerformance(exerciseId) {
   for (const w of state.workouts) {
-    const ex = w.exercises?.find((e) => e.exerciseId === exerciseId);
+    const matches = w.exercises.filter(e => e.exerciseId === exerciseId);
+    const ex = matches[0];
     if (!ex) continue;
-    const completedSets = (ex.sets || []).filter((s) => s.completed !== false && (s.reps > 0 || s.weight > 0));
+    const completedSets = matches.flatMap(e => e.sets).filter(isWorkingSet);
     if (completedSets.length === 0) continue;
 
     let bestWeight = 0;
@@ -4729,15 +4766,15 @@ function getPreviousExercisePerformance(exerciseId) {
     let bestSet = completedSets[0];
 
     for (const s of completedSets) {
-      const est = calculateEst1RM(s.weight, s.reps);
+      const est = ex.type === 'strength' ? calculateEst1RM(s.weight, s.reps) : 0;
       if (s.weight > bestWeight) bestWeight = s.weight;
-      if (est > bestEst1RM) {
+      if (est > bestEst1RM || (!est && !bestEst1RM && s.reps > bestSet.reps)) {
         bestEst1RM = est;
         bestSet = s;
       }
     }
 
-    const summaryText = bestSet.weight > 0
+    const summaryText = ex.type === 'strength' && bestSet.weight > 0
       ? `${bestSet.weight}kg × ${bestSet.reps}`
       : `${bestSet.reps}${ex.type === 'timed' ? '秒' : ex.type === 'cardio' ? '分' : '次'}`;
 
@@ -4753,22 +4790,57 @@ function getPreviousExercisePerformance(exerciseId) {
   return null;
 }
 
-function getHistoricalBest1RM(exerciseId) {
-  let best = 0;
-  let maxWeight = 0;
-  for (const w of state.workouts) {
-    const ex = w.exercises?.find((e) => e.exerciseId === exerciseId);
-    if (!ex) continue;
-    for (const s of ex.sets || []) {
-      if (s.completed === false) continue;
-      const weight = Number(s.weight) || 0;
-      const reps = Number(s.reps) || 0;
-      if (weight > maxWeight) maxWeight = weight;
-      const est = calculateEst1RM(weight, reps);
-      if (est > best) best = est;
+function isWorkingSet(set) {
+  return set.completed && set.reps > 0 && set.setType !== 'warmup';
+}
+
+const metrics = ['maxWeight', 'est1RM', 'maxVolume'];
+
+// One winner per movement, even if the user added it to the session more than once.
+function scoreSession(session, history) {
+  const peaks = new Map();
+  for (const ex of session.exercises) {
+    for (const set of ex.sets) {
+      set.isPR = false;
+      set.est1RM = 0;
+      if (ex.type !== 'strength' || !isWorkingSet(set) || !set.weight) continue;
+      set.est1RM = calculateEst1RM(set.weight, set.reps);
+      const scores = { maxWeight: set.weight, est1RM: set.est1RM, maxVolume: set.weight * set.reps };
+      const best = peaks.get(ex.exerciseId) || { name: ex.name };
+      for (const key of metrics) {
+        if (!best[key] || scores[key] > best[key].value) best[key] = { value: scores[key], set };
+      }
+      peaks.set(ex.exerciseId, best);
     }
   }
-  return { best1RM: best, maxWeight };
+  const prs = [];
+  for (const [exerciseId, best] of peaks) {
+    const prior = history.get(exerciseId);
+    const kind = prior && metrics.find(key => best[key].value > prior[key]);
+    if (kind) {
+      const { set } = best[kind];
+      set.isPR = true;
+      prs.push({ exerciseId, exerciseName: best.name, kind, weight: set.weight, reps: set.reps,
+        est1RM: set.est1RM, prevBest1RM: prior.est1RM });
+    }
+    const next = {};
+    for (const key of metrics) next[key] = Math.max(prior?.[key] || 0, best[key].value);
+    history.set(exerciseId, next);
+  }
+  return prs;
+}
+
+function rebuildPeaks(workouts) {
+  const history = new Map();
+  for (let i = workouts.length - 1; i >= 0; i--) {
+    workouts[i].prs = scoreSession(workouts[i], history);
+  }
+  return history;
+}
+
+// Live edits must not advance the baseline until the session is finished.
+function scoreActive() {
+  return scoreSession(state.activeWorkout, new Map(historicalPeaks));
 }
 
 // ── Active Workout Session Engine ───────────────────────────────────────────
@@ -4817,7 +4889,8 @@ function createActiveExerciseEntry(exerciseId, overrides = {}) {
   };
 }
 
-function startWorkout(templateIdOrCustom) {
+function startWorkout(templateIdOrCustom, { replace = false } = {}) {
+  if (state.activeWorkout && !replace) return state.activeWorkout;
   let template = null;
 
   if (typeof templateIdOrCustom === 'string') {
@@ -4868,9 +4941,7 @@ function updateSet(exerciseIdx, setIdx, patch = {}) {
     const r = Number(patch.reps);
     set.reps = Number.isFinite(r) && r >= 0 ? Math.round(r) : 0;
   }
-  if (set.completed && ex.type === 'strength') {
-    set.est1RM = calculateEst1RM(set.weight, set.reps);
-  }
+  if (set.completed && ex.type === 'strength') scoreActive();
 
   commit();
   return set;
@@ -4885,46 +4956,14 @@ function toggleSetComplete(exerciseIdx, setIdx) {
   }
 
   set.completed = !set.completed;
-
-  if (!set.completed) {
-    set.isPR = false;
-    set.est1RM = 0;
-    set.completedAt = null;
-    commit();
-    return { completed: false, isPR: false, est1RM: 0, restSec: 0 };
-  }
-
-  let isPR = false;
-  let est1RM = 0;
-
-  if (ex.type === 'strength' && set.weight > 0 && set.reps > 0) {
-    est1RM = calculateEst1RM(set.weight, set.reps);
-    const { best1RM: historicalBest } = getHistoricalBest1RM(ex.exerciseId);
-
-    // Also check other completed sets in this active session so PR triggers on new peak
-    let sessionPrevBest = 0;
-    ex.sets.forEach((other, idx) => {
-      if (idx !== setIdx && other.completed && other.est1RM > sessionPrevBest) {
-        sessionPrevBest = other.est1RM;
-      }
-    });
-
-    const benchmark = Math.max(historicalBest, sessionPrevBest);
-    if (historicalBest > 0 && est1RM > benchmark) {
-      isPR = true;
-    }
-  }
-
-  set.est1RM = est1RM;
-  set.isPR = isPR;
-  set.completedAt = new Date().toISOString();
-
+  set.completedAt = set.completed ? new Date().toISOString() : null;
+  scoreActive();
   commit();
   return {
-    completed: true,
-    isPR,
-    est1RM,
-    restSec: ex.restSec || 90,
+    completed: set.completed,
+    isPR: set.isPR,
+    est1RM: set.est1RM,
+    restSec: set.completed ? ex.restSec ?? 90 : 0,
   };
 }
 
@@ -4955,6 +4994,7 @@ function removeSet(exerciseIdx, setIdx) {
   if (!ex || setIdx < 0 || setIdx >= ex.sets.length) return null;
 
   ex.sets.splice(setIdx, 1);
+  scoreActive();
   commit();
   return ex.sets;
 }
@@ -4976,6 +5016,7 @@ function removeExerciseFromActive(exerciseIdx) {
   if (!active || exerciseIdx < 0 || exerciseIdx >= active.exercises.length) return null;
 
   active.exercises.splice(exerciseIdx, 1);
+  scoreActive();
   commit();
   return active.exercises;
 }
@@ -5000,7 +5041,7 @@ function finishActiveWorkout({
   let totalSets = 0;
   let totalReps = 0;
   const musclesSet = new Set();
-  const prs = [];
+  const prs = scoreSession(active, historicalPeaks);
 
   const finalizedExercises = [];
 
@@ -5010,20 +5051,10 @@ function finishActiveWorkout({
 
     musclesSet.add(ex.muscle);
 
-    const { best1RM: prevBest1RM } = getHistoricalBest1RM(ex.exerciseId);
-    let sessionBestSet = null;
-
     const cleanSets = completedSets.map((s) => {
       const weight = Number(s.weight) || 0;
       const reps = Number(s.reps) || 0;
-      const est1RM = ex.type === 'strength' ? calculateEst1RM(weight, reps) : 0;
-
-      if (ex.type === 'strength' && weight > 0 && reps > 0) {
-        totalVolumeKg += weight * reps;
-        if (!sessionBestSet || est1RM > sessionBestSet.est1RM) {
-          sessionBestSet = { weight, reps, est1RM };
-        }
-      }
+      if (ex.type === 'strength' && isWorkingSet(s)) totalVolumeKg += weight * reps;
       totalSets += 1;
       totalReps += reps;
 
@@ -5033,21 +5064,11 @@ function finishActiveWorkout({
         reps,
         completed: true,
         isPR: Boolean(s.isPR),
-        est1RM,
+        est1RM: s.est1RM,
+        ...(s.setType ? { setType: s.setType } : {}),
         completedAt: s.completedAt || finishedAt,
       };
     });
-
-    if (ex.type === 'strength' && sessionBestSet && prevBest1RM > 0 && sessionBestSet.est1RM > prevBest1RM) {
-      prs.push({
-        exerciseId: ex.exerciseId,
-        exerciseName: ex.name,
-        weight: sessionBestSet.weight,
-        reps: sessionBestSet.reps,
-        est1RM: sessionBestSet.est1RM,
-        prevBest1RM,
-      });
-    }
 
     finalizedExercises.push({
       exerciseId: ex.exerciseId,
@@ -5124,7 +5145,7 @@ function getPersonalRecords() {
     for (const ex of w.exercises || []) {
       if (ex.type !== 'strength') continue;
       for (const s of ex.sets || []) {
-        if (s.completed === false) continue;
+        if (!isWorkingSet(s)) continue;
         const weight = Number(s.weight) || 0;
         const reps = Number(s.reps) || 0;
         if (weight <= 0 || reps <= 0) continue;
@@ -5187,7 +5208,7 @@ function getMuscleRecoveryMap() {
     if (hoursAgo < -1) continue;
 
     for (const ex of w.exercises || []) {
-      const completedCount = (ex.sets || []).filter((s) => s.completed !== false).length;
+      const completedCount = ex.sets.filter(isWorkingSet).length;
       if (completedCount === 0) continue;
 
       const primary = stats[ex.muscle];
@@ -5496,7 +5517,7 @@ function saveCustomTemplate(template) {
       if (!meta) return null;
       return {
         exerciseId: meta.id,
-        targetSets: Math.max(1, Number(item.targetSets) || meta.defaultSets || 3),
+        targetSets: Math.min(100, Math.max(1, Math.round(Number(item.targetSets) || meta.defaultSets || 3))),
         targetReps: Math.max(1, Number(item.targetReps) || meta.defaultReps || 10),
         targetWeight: Math.max(0, Number(item.targetWeight ?? meta.defaultWeight) || 0),
         restSec: Math.max(0, Number(item.restSec ?? 90) || 0),
@@ -5540,6 +5561,8 @@ function deleteWorkoutLog(logId) {
   if (!target) return false;
 
   state.workouts = state.workouts.filter((w) => w.id !== logId);
+  historicalPeaks = rebuildPeaks(state.workouts);
+  if (state.activeWorkout) scoreActive();
 
   const ci = state.checkIns[target.date];
   if (ci && ci.workoutId === logId) {
@@ -5588,40 +5611,52 @@ function exportDataJSON() {
   return JSON.stringify(payload, null, 2);
 }
 
-function importDataJSON(jsonStr) {
+// Achievement calculation reads the current state. Keep changes private until storage succeeds.
+function replaceState(next) {
+  const previous = state;
   try {
-    const parsed = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
-    const rawData = parsed?.data && typeof parsed.data === 'object' ? parsed.data : parsed;
-    if (!rawData || typeof rawData !== 'object' || (!Array.isArray(rawData.workouts) && !rawData.settings)) {
-      return { ok: false, error: '无效的 KINETIC 备份文件格式' };
-    }
-    state = normalizeState(rawData);
+    const peaks = rebuildPeaks(next.workouts);
+    if (next.activeWorkout) scoreSession(next.activeWorkout, new Map(peaks));
+    state = next;
     syncAchievements();
-    commit();
-    return {
-      ok: true,
-      workoutsCount: state.workouts.length,
-      templatesCount: state.templates.length,
-    };
-  } catch (err) {
-    return { ok: false, error: `JSON 解析失败：${err.message}` };
+    globalThis.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    historicalPeaks = peaks;
+  } catch {
+    state = previous;
+    return null;
   }
+  readBlocked = false;
+  saveError = '';
+  notify();
+  return next;
+}
+
+function importDataJSON(jsonStr) {
+  let next;
+  try {
+    next = parseSnapshot(jsonStr);
+  } catch {
+    return { ok: false, error: '备份不完整或版本不兼容，未修改记录' };
+  }
+  if (!replaceState(next)) return { ok: false, error: '写入失败，已保留原记录，请检查存储空间' };
+  return { ok: true, workoutsCount: next.workouts.length, templatesCount: next.templates.length };
 }
 
 function resetDemoData() {
   const prevTheme = state.settings?.theme || 'light';
-  state = createSeedData();
-  state.settings.theme = prevTheme;
-  syncAchievements();
-  commit();
-  return state;
+  const demo = createSeedData();
+  demo.settings.theme = prevTheme;
+  return replaceState(demo);
 }
 
 function clearAllData() {
-  const prevSettings = { ...state.settings };
-  state = {
+  return replaceState(emptyState(state.settings));
+}
+
+function emptyState(settings) {
+  return {
     version: 1,
-    settings: prevSettings,
+    settings: { ...settings },
     templates: DEFAULT_TEMPLATES.map((t) => ({
       ...t,
       exercises: t.exercises.map((e) => ({ ...e })),
@@ -5631,13 +5666,12 @@ function clearAllData() {
     activeWorkout: null,
     unlockedAchievements: {},
   };
-  commit();
-  return state;
 }
 
-// Initialize achievements on initial load and ensure initial seed is persisted
+let historicalPeaks = rebuildPeaks(state.workouts);
+if (state.activeWorkout) scoreActive();
 syncAchievements();
-persist();
+if (firstLaunch) persist();
 
   });
 
@@ -7032,7 +7066,7 @@ function computeSessionMetrics(active) {
       totalSets += 1;
       if (s.completed) {
         completedSets += 1;
-        if (ex.type === 'strength' && Number(s.weight) > 0 && Number(s.reps) > 0) {
+        if (ex.type === 'strength' && s.setType !== 'warmup' && Number(s.weight) > 0 && Number(s.reps) > 0) {
           volumeKg += Number(s.weight) * Number(s.reps);
         }
         if (s.isPR) prCount += 1;
@@ -7088,6 +7122,13 @@ function syncLiveStatsDOM(container, active) {
   if (prsEl) {
     prsEl.textContent = `${metrics.prCount}`;
     prsEl.classList.toggle('text-ochre', metrics.prCount > 0);
+  }
+
+  // Editing a checked row can move the record to another block without rerendering inputs.
+  for (const badge of container.querySelectorAll('[data-record-badge]')) {
+    const ex = active.exercises[badge.closest('[data-exercise-block]').dataset.exerciseBlock];
+    const row = badge.closest('.set-row');
+    badge.hidden = row ? !ex.sets[row.dataset.setIdx].isPR : !ex.sets.some(s => s.isPR);
   }
 
   const topSets = container.querySelector('[data-topbar-sets]');
@@ -7935,9 +7976,9 @@ function renderWorkoutOverlay(container, ctx, options = {}) {
 
         return `
           <div class="set-row${set.completed ? ' set-row--done' : ''}" data-ex-idx="${exIdx}" data-set-idx="${setIdx}">
-            <span class="set-index">${setIdx + 1}</span>
+            <span class="set-index">${setIdx + 1}<span data-record-badge class="set-record" title="新个人纪录" ${set.isPR ? '' : 'hidden'}>PR</span></span>
 
-            <div class="set-prev" style="display:flex;align-items:center;justify-content:space-between;gap:6px;overflow:visible;">
+            <div class="set-prev" style="display:flex;align-items:center;justify-content:space-between;gap:2px;">
               <div style="display:flex;align-items:center;gap:5px;min-width:0;overflow:hidden;">
                 ${ghost ? `
                   <button type="button"
@@ -7946,11 +7987,10 @@ function renderWorkoutOverlay(container, ctx, options = {}) {
                     data-ex-idx="${exIdx}"
                     data-set-idx="${setIdx}"
                     title="点击一键填入上次数据（${escapeHTML(ghostLabel)}）"
-                    style="font-size:var(--text-xs);color:var(--ink-tertiary);padding:2px 6px;border-radius:6px;background:var(--bg-subtle);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                    style="font-size:var(--text-xs);color:var(--ink-tertiary);padding:2px;border-radius:6px;background:var(--bg-subtle);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                     ${escapeHTML(ghostLabel)}
                   </button>
                 ` : `<span class="mono" style="color:var(--ink-tertiary);padding-left:4px;">—</span>`}
-                ${set.completed && set.isPR ? `<span class="pr-badge" title="新个人纪录">${icon('trophy', 10)} PR</span>` : ''}
               </div>
               ${canRemoveSet ? `
                 <button type="button"
@@ -8010,7 +8050,7 @@ function renderWorkoutOverlay(container, ctx, options = {}) {
                 <span>${escapeHTML(ex.name)}</span>
                 <span class="tag tag--vermilion">${escapeHTML(mLabel)}</span>
                 <span class="tag tag--neutral">${escapeHTML(ex.equipment || '')}</span>
-                ${hasExercisePR ? `<span class="pr-badge">${icon('trophy', 11)} 本次 PR</span>` : ''}
+                <span data-record-badge class="pr-badge" ${hasExercisePR ? '' : 'hidden'}>${icon('trophy', 11)} 本次 PR</span>
               </div>
               ${ex.prevSummary ? `
                 <div class="section-meta mono" style="margin-top:4px;">上次最佳 · ${escapeHTML(ex.prevSummary)}</div>
@@ -8049,7 +8089,7 @@ function renderWorkoutOverlay(container, ctx, options = {}) {
           <div class="sets-list">
             <div class="sets-head">
               <span>组</span>
-              <span>上次（点按填入）</span>
+              <span>上次</span>
               <span>${weightColLabel}</span>
               <span>${repsColLabel}</span>
               <span>完成</span>
@@ -8069,7 +8109,7 @@ function renderWorkoutOverlay(container, ctx, options = {}) {
               data-ex-name="${escapeHTML(ex.name)}"
               title="立即开启组间休息倒计时">
               ${icon('timer', 14)}
-              <span>组间休 ${ex.restSec || 90}s</span>
+              <span>${ex.restSec === 0 ? '手动计时 90s' : `组间休 ${ex.restSec ?? 90}s`}</span>
             </button>
           </div>
         </article>
@@ -8322,7 +8362,8 @@ function renderWorkoutOverlay(container, ctx, options = {}) {
         } else {
           playCheckTick();
         }
-        startRestTimer(res.restSec || ex?.restSec || 90, ex?.name || '');
+        if (res.restSec > 0) startRestTimer(res.restSec, ex?.name || '');
+        else cancelRestTimer();
       }
 
       renderWorkoutOverlay(container, ctx, { force: true });
@@ -9576,6 +9617,7 @@ __export(__exports, { "renderLibraryView": () => renderLibraryView });
 const { getState, getStreakStats, getPersonalRecords, getPreviousExercisePerformance, saveCustomTemplate, deleteTemplate, updateSettings, exportDataJSON, importDataJSON, resetDemoData, clearAllData, getTodayDateKey } = __require("src/core/store.js");
 const { MUSCLE_GROUPS, MUSCLE_GROUP_MAP, EQUIPMENT_TYPES, EXERCISES, EXERCISE_MAP } = __require("src/data/exercises.js");
 const { icon } = __require("src/assets/icons.js");
+const { parseSnapshot } = __require("src/core/backup.js");
 
 // ── Module-scoped UI state ──────────────────────────────────────────────────
 
@@ -9724,7 +9766,7 @@ function openRoutineBuilderModal(ctx, editingTemplate = null) {
               class="input input--num" style="height:34px;padding:0 4px;font-size:var(--text-xs)" aria-label="目标组数" />
             <input type="number" min="1" max="600" step="1" value="${item.targetReps}" data-field="targetReps" data-idx="${idx}"
               class="input input--num" style="height:34px;padding:0 4px;font-size:var(--text-xs)" title="单位：${unit}" aria-label="目标${unit}" />
-            <input type="number" min="0" max="500" step="2.5" value="${item.targetWeight}" data-field="targetWeight" data-idx="${idx}"
+            <input type="number" min="0" max="500" step="0.01" value="${item.targetWeight}" data-field="targetWeight" data-idx="${idx}"
               class="input input--num hide-xs" style="height:34px;padding:0 4px;font-size:var(--text-xs)" aria-label="目标负重公斤" />
             <button type="button" class="btn btn--ghost btn--icon btn--sm" data-remove-idx="${idx}" aria-label="移除动作" title="移除">
               ${icon('x', 15)}
@@ -9886,10 +9928,14 @@ function openRoutineBuilderModal(ctx, editingTemplate = null) {
             return;
           }
 
+          for (const input of listEl.querySelectorAll('input[data-field]')) {
+            input.required = true;
+            if (!input.reportValidity()) return;
+          }
           const estimatedMin = Math.max(
             10,
             Math.round(
-              draft.exercises.reduce((acc, item) => acc + item.targetSets * (1.2 + (item.restSec || 60) / 60), 4)
+              draft.exercises.reduce((acc, item) => acc + item.targetSets * (1.2 + (item.restSec ?? 60) / 60), 4)
             )
           );
 
@@ -10243,7 +10289,7 @@ function buildSettingsTabHTML(state, streak) {
           <div class="settings-row">
             <div>
               <div class="settings-row-title">导入 JSON 备份</div>
-              <div class="settings-row-desc">从已导出的 KINETIC 备份文件无损还原历史记录与设置</div>
+              <div class="settings-row-desc">确认恢复后，备份将替换本机记录、计划和设置</div>
             </div>
             <div>
               <input type="file" accept=".json,application/json" data-import-file class="sr-only" />
@@ -10409,27 +10455,25 @@ function renderLibraryView(container, ctx, options = {}) {
       if (!file) return;
       try {
         const text = await file.text();
-        const res = importDataJSON(text);
-        if (res.ok) {
-          const importedTheme = getState().settings?.theme || 'light';
-          if (typeof ctx.applyTheme === 'function') {
-            ctx.applyTheme(importedTheme);
-          }
-          if (typeof ctx.showToast === 'function') {
-            ctx.showToast(`已成功恢复 ${res.workoutsCount} 次训练与 ${res.templatesCount} 套计划`, 'success');
-          }
-          if (typeof ctx.refresh === 'function') {
-            ctx.refresh();
-          } else {
-            renderLibraryView(container, ctx);
-          }
-        } else if (typeof ctx.showToast === 'function') {
-          ctx.showToast(res.error || '备份文件格式无效', 'ochre');
-        }
-      } catch (err) {
-        if (typeof ctx.showToast === 'function') {
-          ctx.showToast(`读取备份文件失败：${err.message}`, 'ochre');
-        }
+        const preview = parseSnapshot(text);
+        if (!rootEl.isConnected) return;
+        ctx.openModal({
+          title: '恢复训练备份？',
+          subtitle: `备份包含 ${preview.workouts.length} 次训练和 ${preview.templates.length} 套计划`,
+          bodyHTML: '<p>将替换本机的训练历史、进行中的训练、计划、签到和设置。此操作不可撤销。</p>',
+          footerHTML: '<button class="btn btn--ghost" data-confirm-cancel>取消</button><button class="btn btn--primary" data-confirm-ok>确认恢复</button>',
+          onBind(sheet, { close }) {
+            sheet.querySelector('[data-confirm-cancel]').onclick = close;
+            sheet.querySelector('[data-confirm-ok]').onclick = () => {
+              const res = importDataJSON(text);
+              if (!res.ok) return ctx.showToast(res.error, 'error');
+              close();
+              ctx.showToast(`已恢复 ${res.workoutsCount} 次训练与 ${res.templatesCount} 套计划`, 'success');
+            };
+          },
+        });
+      } catch {
+        ctx.showToast('无法读取备份，请检查文件及版本。原记录未修改。', 'error');
       }
     });
   }
@@ -10646,7 +10690,7 @@ function renderLibraryView(container, ctx, options = {}) {
             if (ev.target.closest('[data-confirm-cancel]')) {
               ctx.closeModal();
             } else if (ev.target.closest('[data-confirm-ok]')) {
-              resetDemoData();
+              if (!resetDemoData()) return ctx.showToast('恢复失败，已保留原记录', 'error');
               ctx.closeModal();
               ctx.showToast?.('已恢复 12 周完整示例数据', 'success');
               ctx.refresh?.();
@@ -10681,7 +10725,7 @@ function renderLibraryView(container, ctx, options = {}) {
             if (ev.target.closest('[data-confirm-cancel]')) {
               ctx.closeModal();
             } else if (ev.target.closest('[data-confirm-ok]')) {
-              clearAllData();
+              if (!clearAllData()) return ctx.showToast('清空失败，已保留原记录', 'error');
               ctx.closeModal();
               ctx.showToast?.('已清空全部训练记录，随时重新启程', 'default');
               ctx.refresh?.();
@@ -11681,7 +11725,6 @@ function showToast(msg, variant = 'default') {
     }, 190);
   };
 
-  toastEl.addEventListener('click', dismiss);
   const duration = variant === 'pr' ? 4200 : 3000;
   window.setTimeout(dismiss, duration);
 }
@@ -11725,6 +11768,7 @@ function openModal({
   if (!modalRoot) return;
 
   // Preserve original trigger focus if replacing an already-open modal
+  toastRoot.replaceChildren();
   if (!isModalOpen) {
     previousFocusEl = document.activeElement;
   }
@@ -12028,6 +12072,7 @@ function openWorkoutOverlay() {
   if (!active) return false;
 
   isWorkoutOpen = true;
+  toastRoot.replaceChildren();
   stopResumeBarTimer();
   if (resumeBarRoot) resumeBarRoot.innerHTML = '';
 
@@ -12080,9 +12125,30 @@ function closeWorkoutOverlay({ silent = false } = {}) {
 }
 
 function startWorkout(templateIdOrCustom) {
-  const active = store.startWorkout(templateIdOrCustom);
-  openWorkoutOverlay();
-  return active;
+  const current = store.getActiveWorkout();
+  if (!current) {
+    const active = store.startWorkout(templateIdOrCustom);
+    openWorkoutOverlay();
+    return active;
+  }
+  openModal({
+    title: '已有进行中的训练',
+    subtitle: current.name,
+    bodyHTML: '<p>开始新训练将丢弃当前未保存的组次。</p>',
+    footerHTML: '<button class="btn btn--ghost" data-resume-current>继续原训练</button><button class="btn btn--danger" data-replace-current>放弃并新建</button>',
+    onBind(sheet, { close }) {
+      sheet.querySelector('[data-resume-current]').onclick = () => {
+        close();
+        openWorkoutOverlay();
+      };
+      sheet.querySelector('[data-replace-current]').onclick = () => {
+        close();
+        store.startWorkout(templateIdOrCustom, { replace: true });
+        openWorkoutOverlay();
+      };
+    },
+  });
+  return current;
 }
 
 function openShareCard(record) {
@@ -12168,7 +12234,15 @@ const ctx = {
   refresh,
 };
 
+function renderStorageStatus() {
+  const status = rootEl.querySelector('#storage-status');
+  const message = store.getSaveError();
+  if (status.textContent !== message) status.textContent = message;
+  status.hidden = !message;
+}
+
 function handleStoreChange(nextState) {
+  renderStorageStatus();
   // Always keep theme and chrome synced
   const currentDomTheme = document.documentElement.getAttribute('data-theme');
   if (nextState?.settings?.theme && nextState.settings.theme !== currentDomTheme) {
@@ -12255,6 +12329,7 @@ function buildShellDOM(mountEl) {
       </aside>
 
       <main class="main-canvas" id="main-canvas">
+        <div id="storage-status" role="alert" hidden></div>
         <div id="resume-bar-root"></div>
         <div id="view-root" class="view-root"></div>
       </main>
@@ -12311,6 +12386,7 @@ function initApp() {
   applyTheme(initialState.settings.theme);
 
   buildShellDOM(rootEl);
+  renderStorageStatus();
 
   currentTab = readInitialTabFromHash();
   syncNavActiveState();

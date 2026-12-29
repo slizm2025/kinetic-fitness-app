@@ -94,7 +94,7 @@ function computeSessionMetrics(active) {
       totalSets += 1;
       if (s.completed) {
         completedSets += 1;
-        if (ex.type === 'strength' && Number(s.weight) > 0 && Number(s.reps) > 0) {
+        if (ex.type === 'strength' && s.setType !== 'warmup' && Number(s.weight) > 0 && Number(s.reps) > 0) {
           volumeKg += Number(s.weight) * Number(s.reps);
         }
         if (s.isPR) prCount += 1;
@@ -150,6 +150,13 @@ function syncLiveStatsDOM(container, active) {
   if (prsEl) {
     prsEl.textContent = `${metrics.prCount}`;
     prsEl.classList.toggle('text-ochre', metrics.prCount > 0);
+  }
+
+  // Editing a checked row can move the record to another block without rerendering inputs.
+  for (const badge of container.querySelectorAll('[data-record-badge]')) {
+    const ex = active.exercises[badge.closest('[data-exercise-block]').dataset.exerciseBlock];
+    const row = badge.closest('.set-row');
+    badge.hidden = row ? !ex.sets[row.dataset.setIdx].isPR : !ex.sets.some(s => s.isPR);
   }
 
   const topSets = container.querySelector('[data-topbar-sets]');
@@ -997,9 +1004,9 @@ export function renderWorkoutOverlay(container, ctx, options = {}) {
 
         return `
           <div class="set-row${set.completed ? ' set-row--done' : ''}" data-ex-idx="${exIdx}" data-set-idx="${setIdx}">
-            <span class="set-index">${setIdx + 1}</span>
+            <span class="set-index">${setIdx + 1}<span data-record-badge class="set-record" title="新个人纪录" ${set.isPR ? '' : 'hidden'}>PR</span></span>
 
-            <div class="set-prev" style="display:flex;align-items:center;justify-content:space-between;gap:6px;overflow:visible;">
+            <div class="set-prev" style="display:flex;align-items:center;justify-content:space-between;gap:2px;">
               <div style="display:flex;align-items:center;gap:5px;min-width:0;overflow:hidden;">
                 ${ghost ? `
                   <button type="button"
@@ -1008,11 +1015,10 @@ export function renderWorkoutOverlay(container, ctx, options = {}) {
                     data-ex-idx="${exIdx}"
                     data-set-idx="${setIdx}"
                     title="点击一键填入上次数据（${escapeHTML(ghostLabel)}）"
-                    style="font-size:var(--text-xs);color:var(--ink-tertiary);padding:2px 6px;border-radius:6px;background:var(--bg-subtle);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                    style="font-size:var(--text-xs);color:var(--ink-tertiary);padding:2px;border-radius:6px;background:var(--bg-subtle);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                     ${escapeHTML(ghostLabel)}
                   </button>
                 ` : `<span class="mono" style="color:var(--ink-tertiary);padding-left:4px;">—</span>`}
-                ${set.completed && set.isPR ? `<span class="pr-badge" title="新个人纪录">${icon('trophy', 10)} PR</span>` : ''}
               </div>
               ${canRemoveSet ? `
                 <button type="button"
@@ -1072,7 +1078,7 @@ export function renderWorkoutOverlay(container, ctx, options = {}) {
                 <span>${escapeHTML(ex.name)}</span>
                 <span class="tag tag--vermilion">${escapeHTML(mLabel)}</span>
                 <span class="tag tag--neutral">${escapeHTML(ex.equipment || '')}</span>
-                ${hasExercisePR ? `<span class="pr-badge">${icon('trophy', 11)} 本次 PR</span>` : ''}
+                <span data-record-badge class="pr-badge" ${hasExercisePR ? '' : 'hidden'}>${icon('trophy', 11)} 本次 PR</span>
               </div>
               ${ex.prevSummary ? `
                 <div class="section-meta mono" style="margin-top:4px;">上次最佳 · ${escapeHTML(ex.prevSummary)}</div>
@@ -1111,7 +1117,7 @@ export function renderWorkoutOverlay(container, ctx, options = {}) {
           <div class="sets-list">
             <div class="sets-head">
               <span>组</span>
-              <span>上次（点按填入）</span>
+              <span>上次</span>
               <span>${weightColLabel}</span>
               <span>${repsColLabel}</span>
               <span>完成</span>
@@ -1131,7 +1137,7 @@ export function renderWorkoutOverlay(container, ctx, options = {}) {
               data-ex-name="${escapeHTML(ex.name)}"
               title="立即开启组间休息倒计时">
               ${icon('timer', 14)}
-              <span>组间休 ${ex.restSec || 90}s</span>
+              <span>${ex.restSec === 0 ? '手动计时 90s' : `组间休 ${ex.restSec ?? 90}s`}</span>
             </button>
           </div>
         </article>
@@ -1384,7 +1390,8 @@ export function renderWorkoutOverlay(container, ctx, options = {}) {
         } else {
           playCheckTick();
         }
-        startRestTimer(res.restSec || ex?.restSec || 90, ex?.name || '');
+        if (res.restSec > 0) startRestTimer(res.restSec, ex?.name || '');
+        else cancelRestTimer();
       }
 
       renderWorkoutOverlay(container, ctx, { force: true });

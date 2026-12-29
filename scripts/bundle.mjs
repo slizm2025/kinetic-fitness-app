@@ -817,6 +817,9 @@ function run() {
 
   let html = fs.readFileSync(INDEX_PATH, 'utf8');
 
+  // File previews must not wait for remote stylesheets when offline.
+  html = html.replace(/\s*<link\s+[^>]*href="https:\/\/fonts\.(?:googleapis|gstatic)\.com[^"]*"[^>]*>/g, '');
+
   // 1. Inline manifest.json as a data URI so standalone HTML has zero broken relative fetches
   const manifestPath = path.join(ROOT_DIR, 'manifest.json');
   if (fs.existsSync(manifestPath)) {
